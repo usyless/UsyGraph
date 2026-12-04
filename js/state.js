@@ -1,0 +1,294 @@
+'use strict';
+
+import { averageChannelCurves, matchLRPair, stripExtension } from './dsp.js';
+import { getDistinctColor, DEFAULT_TARGET_COLOR, DEFAULT_PREFERENCE_COLOR } from './colors.js';
+
+const STORAGE_KEY = 'usygraph_settings_v1';
+
+export const DEFAULT_SETTINGS = {
+    yRange: 50,
+    yCenter: 0,
+    smoothing: 1 / 12,
+    smoothTargets: false,
+    normMode: 'freq',
+    normFreq: 1000,
+    normAvgMin: 300,
+    normAvgMax: 3000,
+    normRefDb: 0,
+    globalTilt: 0,
+    tiltPivotFreq: 1000,
+    showLegend: true,
+    showPrefCenter: true
+};
+
+let idCounter = 1;
+function nextId(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${idCounter++}`;
+}
+
+export class GraphState {
+    constructor() {
+        /** @type {Array<Object>} */
+        this.items = [];
+        this.colorCounter = 0;
+        this.settings = this._loadSettings();
+        this._listeners = new Set();
+        this._keyBindsEnabled = true;
+    }
+
+    _loadSettings() {
+        try {
+            const raw = window?.localStorage?.getItem(STORAGE_KEY);
+            if (!raw) return { ...DEFAULT_SETTINGS };
+            const parsed = JSON.parse(raw);
+            return { ...DEFAULT_SETTINGS, ...parsed };
+        } catch {
+            return { ...DEFAULT_SETTINGS };
+        }
+    }
+
+    _saveSettings() {
+        try {
+            window?.localStorage?.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+        } catch {
+            // ignore storage errors
+        }
+    }
+
+    subscribe(fn) {
+        this._listeners.add(fn);
+        return () => this._listeners.delete(fn);
+    }
+
+    notify(reason = 'update') {
+        for (const fn of this._listeners) {
+            fn(reason);
+        }
+    }
+
+    disableKeyBinds() {
+        this._keyBindsEnabled = false;
+    }
+
+    enableKeyBinds() {
+        this._keyBindsEnabled = true;
+    }
+
+    get keyBindsEnabled() {
+        return this._keyBindsEnabled;
+    }
+
+    updateSettings(partial) {
+        Object.assign(this.settings, partial);
+        this._saveSettings();
+        this.notify('settings');
+    }
+
+    restoreDefaultSettings() {
+        this.settings = { ...DEFAULT_SETTINGS };
+        this._saveSettings();
+        this.notify('settings');
+    }
+
+    getItemsMap() {
+        const map = new Map();
+        for (const item of this.items) {
+            map.set(item.id, item);
+        }
+        return map;
+    }
+
+    getItem(id) {
+        return this.items.find(i => i.id === id) || null;
+    }
+
+    /**
+     * Adds an uploaded FR. Automatically groups with an existing unpaired opposite-channel FR (L/R).
+     * @param {string} filename
+     * @param {Array<{freq: number, db: number}>} points
+     */
+    addFrequencyResponse(filename, points) {
+        // Look for an unpaired FR that forms an L/R pair with this file
+        for (const existing of this.items) {
+            if (existing.kind !== 'fr' || existing.isGroup || existing.wasSplit) continue;
+            const pair = matchLRPair(existing.filename, filename);
+            if (pair) {
+                const left = pair.leftIsFirst
+                    ? { filename: existing.filename, name: existing.name, points: existing.points }
+                    : { filename, name: stripExtension(filename), points };
+                const right = pair.leftIsFirst
+                    ? { filename, name: stripExtension(filename), points }
+                    : { filename: existing.filename, name: existing.name, points: existing.points };
+
+                const avgPoints = averageChannelCurves(left.points, right.points);
+                if (avgPoints.length > 0) {
+                    existing.isGroup = true;
+                    existing.name = pair.baseName;
+                    existing.filename = `${pair.baseName} (L+R)`;
+                    existing.left = left;
+                    existing.right = right;
+                    existing.points = avgPoints;
+                    this.notify('items');
+                    return { action: 'grouped', item: existing };
+                }
+            }
+        }
+
+        const item = {
+            id: nextId('fr'),
+            kind: 'fr',
+            name: stripExtension(filename) || 'Untitled FR',
+            filename,
+            points,
+            color: getDistinctColor(this.colorCounter++),
+            visible: true,
+            offsetDb: 0,
+            tilt: 0,
+            compensationId: '',
+            isGroup: false,
+            wasSplit: false,
+            left: null,
+            right: null
+        };
+        this.items.push(item);
+        this.notify('items');
+        return { action: 'added', item };
+    }
+
+    /**
+     * Splits a grouped L+R FR back into two separate FR items (L and R).
+     * @param {string} id
+     */
+    splitLRGroup(id) {
+        const idx = this.items.findIndex(i => i.id === id);
+        if (idx === -1) return null;
+        const group = this.items[idx];
+        if (!group.isGroup || !group.left || !group.right) return null;
+
+        const leftItem = {
+            id: nextId('fr'),
+            kind: 'fr',
+            name: group.left.name || `${group.name} L`,
+            filename: group.left.filename,
+            points: group.left.points,
+            color: group.color,
+            visible: group.visible,
+            offsetDb: group.offsetDb,
+            tilt: group.tilt,
+            compensationId: group.compensationId,
+            isGroup: false,
+            wasSplit: true,
+            left: null,
+            right: null
+        };
+
+        const rightItem = {
+            id: nextId('fr'),
+            kind: 'fr',
+            name: group.right.name || `${group.name} R`,
+            filename: group.right.filename,
+            points: group.right.points,
+            color: getDistinctColor(this.colorCounter++),
+            visible: group.visible,
+            offsetDb: group.offsetDb,
+            tilt: group.tilt,
+            compensationId: group.compensationId,
+            isGroup: false,
+            wasSplit: true,
+            left: null,
+            right: null
+        };
+
+        // If any other item was compensating against this group, clear it
+        for (const other of this.items) {
+            if (other.compensationId === id) {
+                other.compensationId = '';
+            }
+        }
+
+        this.items.splice(idx, 1, leftItem, rightItem);
+        this.notify('items');
+        return [leftItem, rightItem];
+    }
+
+    /**
+     * Adds an uploaded target (freq, db).
+     */
+    addTarget(filename, points) {
+        const item = {
+            id: nextId('tgt'),
+            kind: 'target',
+            name: stripExtension(filename) || 'Untitled Target',
+            filename,
+            points,
+            color: DEFAULT_TARGET_COLOR,
+            visible: true,
+            offsetDb: 0,
+            tilt: 0,
+            compensationId: ''
+        };
+        this.items.push(item);
+        this.notify('items');
+        return item;
+    }
+
+    /**
+     * Adds an uploaded preference bound target (freq, db, upper_db, lower_db).
+     */
+    addPreferenceBound(filename, points) {
+        const item = {
+            id: nextId('pref'),
+            kind: 'preference',
+            name: stripExtension(filename) || 'Preference Bounds',
+            filename,
+            points,
+            color: DEFAULT_PREFERENCE_COLOR,
+            visible: true,
+            offsetDb: 0,
+            tilt: 0,
+            compensationId: ''
+        };
+        this.items.push(item);
+        this.notify('items');
+        return item;
+    }
+
+    updateItem(id, partial) {
+        const item = this.getItem(id);
+        if (!item) return;
+        Object.assign(item, partial);
+        this.notify('item-update');
+    }
+
+    /**
+     * Sets compensation target for all FRs (and optionally preference bounds).
+     */
+    setGlobalCompensation(compId, includePreference = false) {
+        for (const item of this.items) {
+            if (item.kind === 'fr' || (includePreference && item.kind === 'preference')) {
+                item.compensationId = compId === item.id ? '' : compId;
+            }
+        }
+        this.notify('item-update');
+    }
+
+    removeItem(id) {
+        const idx = this.items.findIndex(i => i.id === id);
+        if (idx === -1) return;
+        this.items.splice(idx, 1);
+        for (const other of this.items) {
+            if (other.compensationId === id) {
+                other.compensationId = '';
+            }
+        }
+        this.notify('items');
+    }
+
+    clearAll() {
+        this.items = [];
+        this.colorCounter = 0;
+        this.notify('items');
+    }
+}
+
+export const state = new GraphState();

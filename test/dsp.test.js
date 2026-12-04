@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    parseFRData,
+    parsePreferenceBounds,
+    matchLRPair,
+    averageChannelCurves,
+    applyTilt,
+    applyCompensation,
+    applySmoothing,
+    computeNormalizationOffset,
+    evaluateCurve,
+    interpolateLogX
+} from '../js/dsp.js';
+import { GraphState } from '../js/state.js';
+
+test('parseFRData parses CSV/TXT with headers, comments, and unsorted rows', () => {
+    const sample = `
+* REW export
+# comment
+frequency,raw
+1000, 80.5
+20, 75.0
+20000\t70.2
+1000, 81.0
+`;
+    const pts = parseFRData(sample);
+    assert.equal(pts.length, 3);
+    assert.deepEqual(pts[0], { freq: 20, db: 75 });
+    assert.deepEqual(pts[1], { freq: 1000, db: 81 });
+    assert.deepEqual(pts[2], { freq: 20000, db: 70.2 });
+});
+
+test('parsePreferenceBounds parses 4-column CSV and orders upper/lower', () => {
+    const sample = `
+freq,db,upper_db,lower_db
+20, 4, 8, 0
+1000, 0, -2, 2
+20000, -5, -1, -9
+`;
+    const pts = parsePreferenceBounds(sample);
+    assert.equal(pts.length, 3);
+    assert.deepEqual(pts[0], { freq: 20, db: 4, upper: 8, lower: 0 });
+    assert.deepEqual(pts[1], { freq: 1000, db: 0, upper: 2, lower: -2 });
+    assert.deepEqual(pts[2], { freq: 20000, db: -5, upper: -1, lower: -9 });
+});
+
+test('matchLRPair detects L/R naming variants without false positives', () => {
+    assert.deepEqual(matchLRPair('HD600 L.txt', 'HD600 R.txt'), { baseName: 'HD600', leftIsFirst: true });
+    assert.deepEqual(matchLRPair('IEM_R.csv', 'IEM_L.csv'), { baseName: 'IEM', leftIsFirst: false });
+    assert.deepEqual(matchLRPair('Audeze (L).txt', 'Audeze (R).txt'), { baseName: 'Audeze', leftIsFirst: true });
+    assert.deepEqual(matchLRPair('Model-L.csv', 'Model-R.csv'), { baseName: 'Model', leftIsFirst: true });
+    assert.deepEqual(matchLRPair('HD600L.txt', 'HD600R.txt'), { baseName: 'HD600', leftIsFirst: true });
+
+    assert.equal(matchLRPair('Neutral.txt', 'Monitor.txt'), null);
+    assert.equal(matchLRPair('HD600 L.txt', 'HD650 R.txt'), null);
+    assert.equal(matchLRPair('HD600 L.txt', 'HD600 L.txt'), null);
+});
+
+test('GraphState auto-groups L and R uploads into average and splits back into two', () => {
+    const st = new GraphState();
+    const leftPts = [{ freq: 20, db: 80 }, { freq: 1000, db: 82 }, { freq: 20000, db: 76 }];
+    const rightPts = [{ freq: 20, db: 84 }, { freq: 1000, db: 86 }, { freq: 20000, db: 80 }];
+
+    const r1 = st.addFrequencyResponse('HD600 L.txt', leftPts);
+    assert.equal(r1.action, 'added');
+    assert.equal(st.items.length, 1);
+
+    const r2 = st.addFrequencyResponse('HD600 R.txt', rightPts);
+    assert.equal(r2.action, 'grouped');
+    assert.equal(st.items.length, 1);
+    assert.equal(st.items[0].isGroup, true);
+    assert.equal(st.items[0].name, 'HD600');
+
+    const avg1k = interpolateLogX(st.items[0].points, 1000, 'db');
+    assert.ok(Math.abs(avg1k - 84) < 1e-6);
+
+    const split = st.splitLRGroup(st.items[0].id);
+    assert.equal(split.length, 2);
+    assert.equal(st.items.length, 2);
+    assert.equal(st.items[0].isGroup, false);
+    assert.equal(st.items[1].isGroup, false);
+    assert.notEqual(st.items[0].color, st.items[1].color);
+});
+
+test('applyTilt applies -1 dB/oct pivoted at 1 kHz accurately', () => {
+    const pts = [
+        { freq: 500, db: 0 },
+        { freq: 1000, db: 0 },
+        { freq: 2000, db: 0 }
+    ];
+    const tilted = applyTilt(pts, -1, 1000);
+    assert.ok(Math.abs(tilted[0].db - 1) < 1e-9);
+    assert.ok(Math.abs(tilted[1].db - 0) < 1e-9);
+    assert.ok(Math.abs(tilted[2].db - (-1)) < 1e-9);
+});
+
+test('applyCompensation compensates preference bounds cleanly', () => {
+    const pref = [
+        { freq: 100, db: 10, upper: 14, lower: 6 },
+        { freq: 1000, db: 5, upper: 8, lower: 2 },
+        { freq: 10000, db: 15, upper: 20, lower: 10 }
+    ];
+    const target = [
+        { freq: 100, db: 10 },
+        { freq: 1000, db: 5 },
+        { freq: 10000, db: 15 }
+    ];
+    const comp = applyCompensation(pref, target, ['db', 'upper', 'lower']);
+    assert.deepEqual(comp[0], { freq: 100, db: 0, upper: 4, lower: -4 });
+    assert.deepEqual(comp[1], { freq: 1000, db: 0, upper: 3, lower: -3 });
+    assert.deepEqual(comp[2], { freq: 10000, db: 0, upper: 5, lower: -5 });
+});
+
+test('applySmoothing reduces ripple on oscillating curve', () => {
+    const pts = [];
+    for (let i = 0; i <= 240; i++) {
+        const freq = 20 * Math.pow(2, (10 * i) / 240);
+        const db = (i % 2 === 0 ? 4 : -4);
+        pts.push({ freq, db });
+    }
+    const smoothed = applySmoothing(pts, 1 / 6);
+    const midAmp = Math.abs(smoothed[120].db);
+    assert.ok(midAmp < 0.5, `Expected smoothed amplitude < 0.5 dB, got ${midAmp}`);
+});
+
+test('computeNormalizationOffset aligns by specific frequency and by average', () => {
+    const pts = [
+        { freq: 100, db: 70 },
+        { freq: 1000, db: 80 },
+        { freq: 10000, db: 90 }
+    ];
+    const offFreq = computeNormalizationOffset(pts, 'freq', { freq: 1000, refDb: 0 });
+    assert.ok(Math.abs(offFreq - (-80)) < 1e-9);
+
+    const offAvg = computeNormalizationOffset(pts, 'average', { avgMinFreq: 100, avgMaxFreq: 10000, refDb: 0 });
+    assert.ok(Math.abs(offAvg - (-80)) < 0.1);
+
+    const offNone = computeNormalizationOffset(pts, 'none', {});
+    assert.equal(offNone, 0);
+});
+
+test('evaluateCurve combines target tilt + compensation + per-curve offset', () => {
+    const st = new GraphState();
+    const target = st.addTarget('DF.csv', [
+        { freq: 500, db: 0 },
+        { freq: 1000, db: 0 },
+        { freq: 2000, db: 0 }
+    ]);
+    target.tilt = -1; // Target is +1 at 500, 0 at 1k, -1 at 2k
+
+    const fr = st.addFrequencyResponse('Test.csv', [
+        { freq: 500, db: 1 },
+        { freq: 1000, db: 0 },
+        { freq: 2000, db: -1 }
+    ]).item;
+    fr.compensationId = target.id;
+    fr.offsetDb = 2.5;
+
+    const evaluated = evaluateCurve(fr, st.getItemsMap(), {
+        ...st.settings,
+        smoothing: 0,
+        normMode: 'none'
+    });
+
+    assert.ok(Math.abs(evaluated[0].db - 2.5) < 1e-9);
+    assert.ok(Math.abs(evaluated[1].db - 2.5) < 1e-9);
+    assert.ok(Math.abs(evaluated[2].db - 2.5) < 1e-9);
+});
