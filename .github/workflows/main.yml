@@ -20,14 +20,14 @@ jobs:
 
     steps:
     - name: Checkout main repo
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         path: usygraph
         ref: main
         persist-credentials: false
 
     - name: Checkout github pages repo
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         repository: usyless/usyless.github.io
         token: ${{ secrets.BOT_TOKEN }}
