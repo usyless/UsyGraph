@@ -5,6 +5,7 @@ import { state } from './state.js';
 import { FrequencyGraph } from './graph.js';
 import { initThemes } from './themes.js';
 import { initAbout } from './about.js';
+import { initUpdater } from './updater.js';
 import { initPEQPanel } from './peq-ui.js';
 import { createPopup } from './popups.js';
 
@@ -585,9 +586,10 @@ state.subscribe((reason) => {
     graph.render();
 });
 
-// Initialize themes, about popup, sidebar, curve list, and initial render
+// Initialize themes, about popup, service worker updater, sidebar, curve list, and initial render
 initThemes(() => graph.render());
 initAbout();
+initUpdater();
 syncSidebarFromState();
 renderCurveList();
 graph.render();

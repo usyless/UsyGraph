@@ -8,6 +8,7 @@
     <meta property="og:title" content="UsyGraph">
     <meta property="og:description" content="Online Frequency Response Grapher">
     <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+    <link rel="manifest" href="./usygraph.webmanifest"/>
     <link rel="stylesheet" href="./css/main.css">
     <script>
         try {
@@ -40,6 +41,10 @@
             <img src="./favicon.svg" alt="UsyGraph" draggable="false" id="usygraph-logo">
             <h2 id="usygraph-text">UsyGraph</h2>
         </div>
+
+        <button class="sidebarSection standardButton hidden" id="updateAvailable">
+            <b>Update Available, click here to update.</b>
+        </button>
 
         <div class="sidebarSection" id="uploadSection">
             <h3>Upload Data</h3>
@@ -167,6 +172,9 @@
         </button>
         <button class="sidebarSection standardButton" id="about">
             <b>About</b>
+        </button>
+        <button id="forceRefresh" class="sidebarSection standardButton">
+            <b>Force Refresh Website (To fix update/offline usage bugs)</b>
         </button>
     </div>
 

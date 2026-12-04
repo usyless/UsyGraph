@@ -7,6 +7,8 @@ on:
     paths:
       - 'index.html'
       - 'favicon.svg'
+      - 'service-worker.js'
+      - 'usygraph.webmanifest'
       - 'assets/**'
       - 'css/**'
       - 'js/**'
@@ -37,7 +39,7 @@ jobs:
       run: |
         mkdir -p usyless.github.io/graph
         rm -rf usyless.github.io/graph/*
-        cp -rf usygraph/index.html usygraph/favicon.svg usygraph/assets usygraph/css usygraph/js usyless.github.io/graph/
+        cp -rf usygraph/index.html usygraph/favicon.svg usygraph/service-worker.js usygraph/usygraph.webmanifest usygraph/assets usygraph/css usygraph/js usyless.github.io/graph/
 
     - name: Commit and push
       working-directory: usyless.github.io
