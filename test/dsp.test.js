@@ -24,6 +24,12 @@ import {
     computeAutoEQ,
     WAVELET_127_FREQS
 } from '../js/peq.js';
+import {
+    loadSavedLibrary,
+    saveCurveToLibrary,
+    removeCurveFromLibrary,
+    isCurveSaved
+} from '../js/storage.js';
 
 test('parseFRData parses CSV/TXT with headers, comments, and unsorted rows', () => {
     const sample = `
@@ -302,4 +308,62 @@ test('computeAutoEQ respects minFreq, maxFreq, and maxBands limits', () => {
         assert.ok(f.freq >= 200 && f.freq <= 4000, `Filter freq ${f.freq} outside [200, 4000]`);
         assert.equal(f.type, 'PK', 'Restricted midband range should not emit shelves bleeding out of band');
     }
+});
+
+test('storage library saves, deduplicates, loads, and removes targets, bounds, and FRs', () => {
+    const store = new Map();
+    const mockStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v))
+    };
+
+    const tgtRes = saveCurveToLibrary({
+        kind: 'target',
+        name: '5128 DF',
+        filename: '5128 DF.csv',
+        points: [{ freq: 20, db: 0 }, { freq: 1000, db: 2.5 }]
+    }, mockStorage);
+    assert.equal(tgtRes.ok, true);
+
+    const prefRes = saveCurveToLibrary({
+        kind: 'preference',
+        name: 'Harman Bounds',
+        filename: 'Harman Bounds.csv',
+        points: [
+            { freq: 20, db: 4, upper: 6, lower: 2 },
+            { freq: 1000, db: 0, upper: 2, lower: -2 }
+        ]
+    }, mockStorage);
+    assert.equal(prefRes.ok, true);
+
+    const frRes = saveCurveToLibrary({
+        kind: 'fr',
+        name: 'HD600',
+        filename: 'HD600.csv',
+        points: [{ freq: 20, db: -4 }, { freq: 1000, db: 0 }]
+    }, mockStorage);
+    assert.equal(frRes.ok, true);
+
+    // Re-saving same target updates in place without duplicating
+    saveCurveToLibrary({
+        kind: 'target',
+        name: '5128 DF',
+        filename: '5128 DF.csv',
+        points: [{ freq: 20, db: 1 }, { freq: 1000, db: 3 }]
+    }, mockStorage);
+
+    const loaded = loadSavedLibrary(mockStorage);
+    assert.equal(loaded.length, 3);
+    assert.equal(isCurveSaved('fr', 'HD600', mockStorage), true);
+
+    const loadedPref = loaded.find(e => e.kind === 'preference');
+    assert.equal(loadedPref.points[0].upper, 6);
+    assert.equal(loadedPref.points[0].lower, 2);
+
+    const loadedTgt = loaded.find(e => e.kind === 'target');
+    assert.equal(loadedTgt.points[1].db, 3);
+
+    removeCurveFromLibrary(frRes.id, mockStorage);
+    assert.equal(isCurveSaved('fr', 'HD600', mockStorage), false);
+    assert.equal(loadSavedLibrary(mockStorage).length, 2);
 });
