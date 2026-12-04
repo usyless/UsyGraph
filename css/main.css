@@ -221,6 +221,12 @@ select {
     text-overflow: ellipsis;
 }
 
+select option,
+select optgroup {
+    background-color: var(--primary);
+    color: var(--text-primary);
+}
+
 @media (hover: hover) {
     input[type="number"]:hover,
     input[type="text"]:hover,
@@ -509,6 +515,104 @@ input[type="checkbox"] {
     padding: 5px var(--spacing-larger);
     border: 1px solid var(--tertiary);
     transition: opacity 0.15s, border-color 0.15s;
+}
+
+.rowActionsCell {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.kindBadge.badge-peq {
+    background-color: rgba(86, 212, 200, 0.16);
+    color: #56d4c8;
+    border: 1px solid #56d4c8;
+}
+
+/* Right-hand PEQ Drawer */
+#peqSidebar {
+    background-color: var(--secondary);
+    border-left: 1px solid var(--tertiary);
+    width: 340px;
+    min-width: 300px;
+    max-width: 400px;
+    flex-shrink: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    row-gap: var(--spacing-larger);
+    padding: var(--spacing-larger);
+}
+
+#peqSidebar h3 {
+    margin: 0;
+    font-size: 1em;
+}
+
+.peqStatus {
+    font-size: 0.8em;
+    opacity: 0.8;
+    text-align: left;
+    min-height: 1.1em;
+}
+
+.peqPreamp {
+    font-size: 0.82em;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: var(--radius-smaller);
+    background-color: var(--tertiary);
+}
+
+.peqBandHeader,
+.peqBandRow {
+    display: grid;
+    grid-template-columns: 22px 62px 1fr 1fr 1fr 24px;
+    align-items: center;
+    gap: 4px;
+}
+
+.peqBandHeader {
+    font-size: 0.74em;
+    opacity: 0.75;
+    font-weight: 700;
+}
+
+#peqBandList {
+    display: flex;
+    flex-direction: column;
+    row-gap: 4px;
+    max-height: 44vh;
+    overflow-y: auto;
+}
+
+.peqBandRow input[type="number"],
+.peqBandRow select {
+    padding: 2px 3px;
+    font-size: 0.82em;
+    border-width: 2px;
+}
+
+.peqBandRow .iconBtn {
+    width: 24px;
+    height: 24px;
+    font-size: 0.8em;
+}
+
+.peqImportArea {
+    width: min(460px, 72vw);
+    height: 200px;
+    resize: vertical;
+    background-color: var(--secondary);
+    color: var(--text-primary);
+    border: var(--border-width) solid var(--tertiary);
+    border-radius: var(--radius-smaller);
+    padding: var(--spacing-larger);
+    font-family: monospace;
+    font-size: 0.88em;
+    text-align: left;
+    user-select: text;
 }
 
 .curveRow:hover {

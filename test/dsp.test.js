@@ -14,6 +14,14 @@ import {
     interpolateLogX
 } from '../js/dsp.js';
 import { GraphState } from '../js/state.js';
+import {
+    compilePEQBank,
+    evaluatePEQAtFreq,
+    exportEqualizerAPO,
+    parseEqualizerAPO,
+    exportWaveletGraphicEQ,
+    WAVELET_127_FREQS
+} from '../js/peq.js';
 
 test('parseFRData parses CSV/TXT with headers, comments, and unsorted rows', () => {
     const sample = `
@@ -167,4 +175,69 @@ test('evaluateCurve combines target tilt + compensation + per-curve offset', () 
     assert.ok(Math.abs(evaluated[0].db - 2.5) < 1e-9);
     assert.ok(Math.abs(evaluated[1].db - 2.5) < 1e-9);
     assert.ok(Math.abs(evaluated[2].db - 2.5) < 1e-9);
+});
+
+test('PEQ biquad peaking filter hits exact gain at center frequency', () => {
+    const bank = compilePEQBank([
+        { enabled: true, type: 'PK', freq: 1000, gain: 6.0, q: 1.41 }
+    ]);
+    const at1k = evaluatePEQAtFreq(bank, 1000);
+    const at20 = evaluatePEQAtFreq(bank, 20);
+    assert.ok(Math.abs(at1k - 6.0) < 0.05, `Expected ~6 dB at 1kHz, got ${at1k}`);
+    assert.ok(Math.abs(at20) < 0.2, `Expected ~0 dB at 20Hz, got ${at20}`);
+});
+
+test('Equalizer APO export and parse roundtrip', () => {
+    const filters = [
+        { enabled: true, type: 'LSQ', freq: 105, gain: 3.5, q: 0.71 },
+        { enabled: true, type: 'PK', freq: 3000, gain: -2.0, q: 2.5 },
+        { enabled: false, type: 'HSQ', freq: 8000, gain: 1.5, q: 0.71 }
+    ];
+    const apoText = exportEqualizerAPO(filters);
+    assert.ok(apoText.startsWith('Preamp: -'));
+    assert.ok(apoText.includes('Filter 1: ON LSQ Fc 105 Hz Gain 3.5 dB Q 0.71'));
+    assert.ok(apoText.includes('Filter 3: OFF HSQ Fc 8000 Hz Gain 1.5 dB Q 0.71'));
+
+    const parsed = parseEqualizerAPO(apoText);
+    assert.equal(parsed.length, 3);
+    assert.deepEqual(parsed[0], filters[0]);
+    assert.deepEqual(parsed[1], filters[1]);
+    assert.deepEqual(parsed[2], filters[2]);
+});
+
+test('Wavelet GraphicEQ export outputs 127 bands normalized to <= 0 dB', () => {
+    const filters = [{ enabled: true, type: 'PK', freq: 1000, gain: 5.0, q: 1.0 }];
+    const wavelet = exportWaveletGraphicEQ(filters, { normalizeZeroPeak: true });
+    assert.ok(wavelet.startsWith('GraphicEQ: '));
+    const pairs = wavelet.replace('GraphicEQ: ', '').split('; ');
+    assert.equal(pairs.length, WAVELET_127_FREQS.length);
+    for (const pair of pairs) {
+        const [, gainStr] = pair.split(' ');
+        assert.ok(Number(gainStr) <= 0.05, `Expected gain <= 0 dB, got ${gainStr}`);
+    }
+});
+
+test('GraphState createPEQCurve creates a new entry that remembers and updates its PEQ', () => {
+    const st = new GraphState();
+    const pref = st.addPreferenceBound('Bounds.csv', [
+        { freq: 100, db: 0, upper: 3, lower: -3 },
+        { freq: 1000, db: 0, upper: 2, lower: -2 },
+        { freq: 10000, db: 0, upper: 4, lower: -4 }
+    ]);
+
+    const filters = [{ enabled: true, type: 'PK', freq: 1000, gain: 4.0, q: 1.41 }];
+    const peqItem = st.createPEQCurve(pref.id, filters);
+
+    assert.equal(st.items.length, 2);
+    assert.equal(peqItem.isPEQ, true);
+    assert.equal(peqItem.kind, 'preference');
+    assert.equal(peqItem.peqFilters.length, 1);
+    assert.ok(Math.abs(peqItem.points[1].db - 4.0) < 0.05);
+    assert.ok(Math.abs(peqItem.points[1].upper - 6.0) < 0.05);
+    assert.ok(Math.abs(peqItem.points[1].lower - 2.0) < 0.05);
+
+    // Update remembered PEQ live
+    st.updatePEQFilters(peqItem.id, [{ enabled: true, type: 'PK', freq: 1000, gain: -3.0, q: 1.41 }]);
+    assert.ok(Math.abs(peqItem.points[1].db - (-3.0)) < 0.05);
+    assert.equal(peqItem.peqFilters[0].gain, -3.0);
 });

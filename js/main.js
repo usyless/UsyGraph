@@ -5,10 +5,12 @@ import { state } from './state.js';
 import { FrequencyGraph } from './graph.js';
 import { initThemes } from './themes.js';
 import { initAbout } from './about.js';
+import { initPEQPanel } from './peq-ui.js';
 import { createPopup } from './popups.js';
 
 const graphSvg = document.getElementById('graphSvg');
 const graph = new FrequencyGraph(graphSvg, state);
+const peqPanel = initPEQPanel(state);
 
 // DOM elements — uploads
 const frFileInput = document.getElementById('frFileInput');
@@ -204,10 +206,32 @@ function renderCurveList() {
         nameSpan.textContent = item.name;
         nameSpan.title = `${item.filename} (${item.points.length} pts)`;
 
-        nameCell.append(badge, nameSpan);
+        if (item.isPEQ) {
+            const peqBadge = document.createElement('span');
+            peqBadge.className = 'kindBadge badge-peq';
+            peqBadge.textContent = 'PEQ';
+            peqBadge.title = `Remembers ${item.peqFilters?.length || 0} PEQ band(s)`;
+            nameCell.append(badge, peqBadge, nameSpan);
+        } else {
+            nameCell.append(badge, nameSpan);
+        }
 
-        // 4. Split L/R button (only for L+R groups)
+        // 4. Row action buttons (EQ + Split L/R for L+R groups)
         const actionCell = document.createElement('div');
+        actionCell.className = 'rowActionsCell';
+
+        const eqBtn = document.createElement('button');
+        eqBtn.type = 'button';
+        eqBtn.className = 'standardButton splitBtn';
+        eqBtn.textContent = item.isPEQ ? 'Edit EQ' : 'EQ';
+        eqBtn.title = item.isPEQ
+            ? 'Edit this curve\'s remembered PEQ filters live'
+            : 'Open PEQ Tools for this curve';
+        eqBtn.addEventListener('click', () => {
+            peqPanel.openForItem(item.id);
+        });
+        actionCell.appendChild(eqBtn);
+
         if (item.isGroup) {
             const splitBtn = document.createElement('button');
             splitBtn.type = 'button';

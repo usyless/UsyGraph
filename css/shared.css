@@ -1,4 +1,5 @@
 :root {
+    color-scheme: dark;
     --primary: #121313;
     --secondary: #1d1e20;
     --tertiary: #2f3135;
@@ -22,6 +23,7 @@
 }
 
 html.theme-light {
+    color-scheme: light;
     --primary: #fff;
     --secondary: #f2f2f2;
     --tertiary: #eaeaea;
@@ -37,6 +39,7 @@ html.theme-light {
 /* https://ethanschoonover.com/solarized/ */
 
 html.theme-solarized-dark {
+    color-scheme: dark;
     --primary: #002b36; /* base03 */
     --secondary: #073642; /* base02 */
     --tertiary: #0a4f60; /* derived */
@@ -49,6 +52,7 @@ html.theme-solarized-dark {
 }
 
 html.theme-solarized-light {
+    color-scheme: light;
     --primary: #fdf6e3; /* base3 */
     --secondary: #eee8d5; /* base2 */
     --tertiary: #d8cebc; /* derived */

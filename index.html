@@ -159,6 +159,9 @@
             </div>
         </div>
 
+        <button class="sidebarSection standardButton" id="openPeqBtn" title="Open Parametric EQ editor and Equalizer APO / Wavelet exporter">
+            <b>PEQ Tools</b>
+        </button>
         <button class="sidebarSection standardButton" id="restoreDefault">
             <b>Restore Default Settings</b>
         </button>
@@ -194,6 +197,58 @@
             </div>
         </div>
     </div>
+
+    <aside id="peqSidebar" class="hidden" aria-label="Parametric EQ Tools">
+        <div class="sidebarSection peqHeader">
+            <div class="fieldRow">
+                <h3>PEQ Tools</h3>
+                <button type="button" class="standardButton iconBtn" id="closePeqBtn" title="Close PEQ panel">✕</button>
+            </div>
+            <div class="fieldGroup">
+                <label for="peqCurveSelect">Curve / Target</label>
+                <select id="peqCurveSelect">
+                    <option value="">Select a curve…</option>
+                </select>
+            </div>
+            <div id="peqStatusText" class="peqStatus"></div>
+            <div class="presetButtons">
+                <button type="button" class="standardButton" id="applyNewPeqBtn" title="Apply these PEQ filters to the selected curve and add the result as a new entry">Create PEQ Curve</button>
+            </div>
+        </div>
+
+        <div class="sidebarSection peqBandsSection">
+            <div class="fieldRow">
+                <h3>Filter Bands</h3>
+                <span id="peqPreampBadge" class="peqPreamp">Preamp: 0.0 dB</span>
+            </div>
+            <div class="peqBandHeader">
+                <span>On</span>
+                <span>Type</span>
+                <span>Freq</span>
+                <span>Gain</span>
+                <span>Q</span>
+                <span></span>
+            </div>
+            <div id="peqBandList"></div>
+            <div class="presetButtons">
+                <button type="button" class="standardButton" id="addPeqBandBtn">+ Add Band</button>
+                <button type="button" class="standardButton" id="importApoBtn" title="Paste Equalizer APO filter lines">Import APO</button>
+                <button type="button" class="standardButton" id="clearPeqBandsBtn">Clear</button>
+            </div>
+        </div>
+
+        <div class="sidebarSection peqExportSection">
+            <h3>Export EQ</h3>
+            <div class="presetButtons">
+                <button type="button" class="standardButton" id="exportApoBtn" title="Download Equalizer APO .txt file">APO .txt</button>
+                <button type="button" class="standardButton" id="copyApoBtn" title="Copy Equalizer APO text to clipboard">Copy APO</button>
+            </div>
+            <div class="presetButtons">
+                <button type="button" class="standardButton" id="exportWaveletBtn" title="Download Wavelet 127-band fine-grained GraphicEQ .txt">Wavelet .txt</button>
+                <button type="button" class="standardButton" id="copyWaveletBtn" title="Copy Wavelet GraphicEQ text to clipboard">Copy Wavelet</button>
+            </div>
+        </div>
+    </aside>
 </div>
 
 <script type="module" src="./js/main.js"></script>

@@ -1,6 +1,7 @@
 'use strict';
 
 import { averageChannelCurves, matchLRPair, stripExtension } from './dsp.js';
+import { applyPEQToPoints } from './peq.js';
 import { getDistinctColor, DEFAULT_TARGET_COLOR, DEFAULT_PREFERENCE_COLOR } from './colors.js';
 
 const STORAGE_KEY = 'usygraph_settings_v1';
@@ -250,6 +251,78 @@ export class GraphState {
         };
         this.items.push(item);
         this.notify('items');
+        return item;
+    }
+
+    /**
+     * Creates a new PEQ'd curve entry derived from any existing curve (FR, Target, or Preference Bound).
+     * The new entry remembers its PEQ filter list and base points so its PEQ can be reopened & edited anytime.
+     * @param {string} sourceId
+     * @param {Array<{enabled: boolean, type: string, freq: number, gain: number, q: number}>} filters
+     * @param {string} [customName]
+     */
+    createPEQCurve(sourceId, filters, customName = '') {
+        const source = this.getItem(sourceId);
+        if (!source || !source.points || source.points.length === 0) return null;
+
+        const keys = source.kind === 'preference' ? ['db', 'upper', 'lower'] : ['db'];
+        const clonedFilters = (filters || []).map(f => ({
+            enabled: f.enabled !== false,
+            type: f.type || 'PK',
+            freq: Number(f.freq) || 1000,
+            gain: Number(f.gain) || 0,
+            q: Number(f.q) || 1
+        }));
+        const basePoints = source.points.map(p => ({ ...p }));
+        const eqPoints = applyPEQToPoints(basePoints, clonedFilters, keys);
+
+        const defaultName = source.isPEQ ? `${source.name} (2)` : `${source.name} (PEQ)`;
+        const name = (customName || '').trim() || defaultName;
+
+        const item = {
+            id: nextId('peq'),
+            kind: source.kind,
+            isPEQ: true,
+            peqSourceId: source.id,
+            peqSourceName: source.name,
+            peqFilters: clonedFilters,
+            basePoints,
+            name,
+            filename: `${name} [PEQ]`,
+            points: eqPoints,
+            color: source.kind === 'fr' ? getDistinctColor(this.colorCounter++) : source.color,
+            visible: true,
+            offsetDb: source.offsetDb || 0,
+            tilt: source.tilt || 0,
+            compensationId: source.compensationId || '',
+            isGroup: false,
+            wasSplit: true
+        };
+
+        this.items.push(item);
+        this.notify('items');
+        return item;
+    }
+
+    /**
+     * Updates the remembered PEQ filters on an existing PEQ'd entry and recomputes its curve live.
+     * @param {string} id
+     * @param {Array<{enabled: boolean, type: string, freq: number, gain: number, q: number}>} filters
+     */
+    updatePEQFilters(id, filters) {
+        const item = this.getItem(id);
+        if (!item || !item.isPEQ || !item.basePoints) return null;
+
+        const keys = item.kind === 'preference' ? ['db', 'upper', 'lower'] : ['db'];
+        item.peqFilters = (filters || []).map(f => ({
+            enabled: f.enabled !== false,
+            type: f.type || 'PK',
+            freq: Number(f.freq) || 1000,
+            gain: Number(f.gain) || 0,
+            q: Number(f.q) || 1
+        }));
+        item.points = applyPEQToPoints(item.basePoints, item.peqFilters, keys);
+        this.notify('item-update');
         return item;
     }
 
