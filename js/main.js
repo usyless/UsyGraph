@@ -242,6 +242,19 @@ function renderCurveList() {
                 state.splitLRGroup(item.id);
             });
             actionCell.appendChild(splitBtn);
+        } else {
+            const partnerInfo = state.findLRPartner(item.id);
+            if (partnerInfo) {
+                const groupBtn = document.createElement('button');
+                groupBtn.type = 'button';
+                groupBtn.className = 'standardButton splitBtn';
+                groupBtn.textContent = 'Group L/R';
+                groupBtn.title = `Average "${item.name}" and "${partnerInfo.partner.name}" back into "${partnerInfo.baseName} (L+R)"`;
+                groupBtn.addEventListener('click', () => {
+                    state.combineLRPair(item.id, partnerInfo.partner.id);
+                });
+                actionCell.appendChild(groupBtn);
+            }
         }
 
         // 5. Individual dB Offset
@@ -332,7 +345,9 @@ async function loadFiles(fileList, mode) {
                 state.addTarget(file.name, pts);
             } else if (mode === 'auto') {
                 const prefPts = parsePreferenceBounds(text);
-                if (prefPts.length >= 2) {
+                const looksLikePrefBounds = prefPts.length >= 2 &&
+                    prefPts.filter(p => p.lower <= p.db + 1e-6 && p.db <= p.upper + 1e-6).length >= prefPts.length * 0.8;
+                if (looksLikePrefBounds) {
                     state.addPreferenceBound(file.name, prefPts);
                 } else {
                     const frPts = parseFRData(text);

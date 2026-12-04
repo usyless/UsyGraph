@@ -90,6 +90,15 @@ test('GraphState auto-groups L and R uploads into average and splits back into t
     assert.equal(st.items[0].isGroup, false);
     assert.equal(st.items[1].isGroup, false);
     assert.notEqual(st.items[0].color, st.items[1].color);
+
+    // Re-group back into L+R
+    const partner = st.findLRPartner(st.items[0].id);
+    assert.ok(partner);
+    const regrouped = st.combineLRPair(st.items[0].id, partner.partner.id);
+    assert.equal(st.items.length, 1);
+    assert.equal(regrouped.isGroup, true);
+    assert.equal(regrouped.name, 'HD600');
+    assert.ok(Math.abs(interpolateLogX(regrouped.points, 1000, 'db') - 84) < 1e-6);
 });
 
 test('applyTilt applies -1 dB/oct pivoted at 1 kHz accurately', () => {

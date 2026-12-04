@@ -213,6 +213,76 @@ export class GraphState {
     }
 
     /**
+     * Finds a matching opposite-channel unpaired FR for the given item (e.g. to re-group after splitting).
+     * @param {string} id
+     * @returns {{ partner: Object, baseName: string, leftIsFirst: boolean } | null}
+     */
+    findLRPartner(id) {
+        const item = this.getItem(id);
+        if (!item || item.kind !== 'fr' || item.isGroup || item.isPEQ) return null;
+        for (const other of this.items) {
+            if (other.id === id || other.kind !== 'fr' || other.isGroup || other.isPEQ) continue;
+            const pair = matchLRPair(item.filename, other.filename);
+            if (pair) return { partner: other, ...pair };
+        }
+        return null;
+    }
+
+    /**
+     * Combines two unpaired L and R FR items into a single averaged L+R group.
+     * @param {string} idA
+     * @param {string} idB
+     */
+    combineLRPair(idA, idB) {
+        const idxA = this.items.findIndex(i => i.id === idA);
+        const idxB = this.items.findIndex(i => i.id === idB);
+        if (idxA === -1 || idxB === -1 || idxA === idxB) return null;
+
+        const itemA = this.items[idxA];
+        const itemB = this.items[idxB];
+        const pair = matchLRPair(itemA.filename, itemB.filename);
+        if (!pair) return null;
+
+        const leftItem = pair.leftIsFirst ? itemA : itemB;
+        const rightItem = pair.leftIsFirst ? itemB : itemA;
+        const avgPoints = averageChannelCurves(leftItem.points, rightItem.points);
+        if (avgPoints.length === 0) return null;
+
+        const keepIdx = Math.min(idxA, idxB);
+        const removeIdx = Math.max(idxA, idxB);
+        const removedId = this.items[removeIdx].id;
+
+        const grouped = {
+            id: leftItem.id,
+            kind: 'fr',
+            name: pair.baseName,
+            filename: `${pair.baseName} (L+R)`,
+            points: avgPoints,
+            color: leftItem.color,
+            visible: leftItem.visible || rightItem.visible,
+            offsetDb: leftItem.offsetDb,
+            tilt: leftItem.tilt,
+            compensationId: leftItem.compensationId === removedId ? '' : leftItem.compensationId,
+            isGroup: true,
+            wasSplit: false,
+            left: { filename: leftItem.filename, name: leftItem.name, points: leftItem.points },
+            right: { filename: rightItem.filename, name: rightItem.name, points: rightItem.points }
+        };
+
+        this.items.splice(removeIdx, 1);
+        this.items.splice(keepIdx, 1, grouped);
+
+        for (const other of this.items) {
+            if (other.compensationId === removedId) {
+                other.compensationId = grouped.id;
+            }
+        }
+
+        this.notify('items');
+        return grouped;
+    }
+
+    /**
      * Adds an uploaded target (freq, db).
      */
     addTarget(filename, points) {
