@@ -17,9 +17,11 @@ import { GraphState } from '../js/state.js';
 import {
     compilePEQBank,
     evaluatePEQAtFreq,
+    applyPEQToPoints,
     exportEqualizerAPO,
     parseEqualizerAPO,
     exportWaveletGraphicEQ,
+    computeAutoEQ,
     WAVELET_127_FREQS
 } from '../js/peq.js';
 
@@ -249,4 +251,55 @@ test('GraphState createPEQCurve creates a new entry that remembers and updates i
     st.updatePEQFilters(peqItem.id, [{ enabled: true, type: 'PK', freq: 1000, gain: -3.0, q: 1.41 }]);
     assert.ok(Math.abs(peqItem.points[1].db - (-3.0)) < 0.05);
     assert.equal(peqItem.peqFilters[0].gain, -3.0);
+});
+
+test('computeAutoEQ fits multi-band deviation and ignores constant SPL offset', () => {
+    const freqs = [];
+    for (let i = 0; i <= 240; i++) {
+        freqs.push(20 * Math.pow(1000, i / 240));
+    }
+    const target = freqs.map(freq => ({ freq, db: 0 }));
+    // Synthetic headphone FR at +85 dB SPL with 3 biquad deviations
+    const knownErr = [
+        { enabled: true, type: 'LSQ', freq: 100, gain: -4.0, q: 0.71 },
+        { enabled: true, type: 'PK', freq: 1500, gain: 5.5, q: 2.0 },
+        { enabled: true, type: 'PK', freq: 6000, gain: -6.0, q: 3.0 }
+    ];
+    const source = applyPEQToPoints(
+        freqs.map(freq => ({ freq, db: 85 })),
+        knownErr
+    );
+
+    const res = computeAutoEQ(source, target, { maxBands: 5, minFreq: 20, maxFreq: 20000 });
+    assert.ok(res.usedBands >= 1 && res.usedBands <= 5, `Expected 1..5 bands, got ${res.usedBands}`);
+    assert.ok(res.rmseBefore > 1.5, `Expected significant initial RMSE, got ${res.rmseBefore}`);
+    assert.ok(res.rmseAfter < 0.25, `Expected low fitted RMSE, got ${res.rmseAfter}`);
+
+    for (let i = 1; i < res.filters.length; i++) {
+        assert.ok(res.filters[i].freq >= res.filters[i - 1].freq, 'Filters should be sorted by frequency');
+    }
+});
+
+test('computeAutoEQ respects minFreq, maxFreq, and maxBands limits', () => {
+    const freqs = [];
+    for (let i = 0; i <= 240; i++) {
+        freqs.push(20 * Math.pow(1000, i / 240));
+    }
+    const target = freqs.map(freq => ({ freq, db: 0 }));
+    // Peak inside [200, 4000] at 1000 Hz, plus huge peak outside at 12000 Hz
+    const source = applyPEQToPoints(
+        freqs.map(freq => ({ freq, db: 0 })),
+        [
+            { enabled: true, type: 'PK', freq: 1000, gain: 6.0, q: 2.0 },
+            { enabled: true, type: 'PK', freq: 12000, gain: 10.0, q: 2.5 }
+        ]
+    );
+
+    const res = computeAutoEQ(source, target, { maxBands: 2, minFreq: 200, maxFreq: 4000 });
+    assert.ok(res.usedBands >= 1 && res.usedBands <= 2);
+    assert.ok(res.rmseAfter < 0.2, `Expected tight in-band fit, got ${res.rmseAfter}`);
+    for (const f of res.filters) {
+        assert.ok(f.freq >= 200 && f.freq <= 4000, `Filter freq ${f.freq} outside [200, 4000]`);
+        assert.equal(f.type, 'PK', 'Restricted midband range should not emit shelves bleeding out of band');
+    }
 });
