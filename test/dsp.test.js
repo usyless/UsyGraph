@@ -33,7 +33,8 @@ import {
     encodeWav,
     decodeWav
 } from '../js/ir-dsp.js';
-import { GraphState } from '../js/state.js';
+import { GraphState, DEFAULT_SETTINGS } from '../js/state.js';
+import { parseAspectRatio, computeFittedSize, generateLogXTicks } from '../js/graph.js';
 import {
     compilePEQBank,
     evaluatePEQAtFreq,
@@ -546,4 +547,50 @@ test('Microphone calibration storage saves, remembers selection, and removes pro
     removeMicCalibration(res.id, mockStorage);
     assert.equal(loadMicCalibrations(mockStorage).length, 0);
     assert.equal(getSelectedMicCalId(mockStorage), '');
+});
+
+test('fixed aspect ratio defaults enabled at 16:9 and fits container bounds', () => {
+    assert.equal(DEFAULT_SETTINGS.fixedAspectRatio, true);
+    assert.equal(DEFAULT_SETTINGS.aspectRatio, '16:9');
+    assert.equal(DEFAULT_SETTINGS.xMinFreq, 20);
+    assert.equal(DEFAULT_SETTINGS.xMaxFreq, 20000);
+
+    assert.ok(Math.abs(parseAspectRatio('16:9') - 16 / 9) < 1e-9);
+    assert.ok(Math.abs(parseAspectRatio('4:3') - 4 / 3) < 1e-9);
+
+    // Height-constrained wide container -> pillarboxed to 16:9
+    const wide = computeFittedSize(1600, 600, true, '16:9');
+    assert.equal(wide.height, 600);
+    assert.equal(wide.width, Math.floor(600 * (16 / 9)));
+
+    // Width-constrained tall container -> letterboxed to 16:9
+    const tall = computeFittedSize(800, 900, true, '16:9');
+    assert.equal(tall.width, 800);
+    assert.equal(tall.height, Math.floor(800 / (16 / 9)));
+
+    // Disabled -> fills available space
+    const free = computeFittedSize(1600, 600, false, '16:9');
+    assert.equal(free.width, 1600);
+    assert.equal(free.height, 600);
+});
+
+test('generateLogXTicks covers standard and extended frequency ranges cleanly', () => {
+    const std = generateLogXTicks(20, 20000);
+    const stdFreqs = std.map(t => t.freq);
+    assert.equal(stdFreqs[0], 20);
+    assert.equal(stdFreqs[stdFreqs.length - 1], 20000);
+    assert.ok(std.some(t => t.freq === 1000 && t.isDecade && t.isMajor));
+
+    const ext = generateLogXTicks(10, 40000);
+    assert.equal(ext[0].freq, 10);
+    assert.equal(ext[ext.length - 1].freq, 40000);
+    assert.ok(ext.some(t => t.freq === 10 && t.isDecade));
+    assert.ok(ext.some(t => t.freq === 30000 && t.isMajor));
+
+    const wide = generateLogXTicks(1, 100000);
+    assert.equal(wide[0].freq, 1);
+    assert.equal(wide[wide.length - 1].freq, 100000);
+    // In > 4.2 decade mode, 3x ticks are minor and 5x ticks are major
+    assert.equal(wide.find(t => t.freq === 300).isMajor, false);
+    assert.equal(wide.find(t => t.freq === 500).isMajor, true);
 });

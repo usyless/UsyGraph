@@ -20,6 +20,8 @@
 # Graph Settings
 ### Y-Axis Scale
 - Adjust the total vertical span in dB using the input or presets (`30`, `50`, `60`, `80` dB), set a custom center dB, or press **Auto Center Y** to frame visible curves
+### X-Axis Range
+- Expand or narrow the displayed frequency range past `20 Hz – 20 kHz` using the **Min Hz** / **Max Hz** inputs or presets (`20–20k`, `10–40k`, `1–100k`)
 ### Normalisation
 - Choose how lines are aligned together on the graph:
   - **At Freq**: aligns all curves at a specific frequency (default `1000 Hz`)
@@ -31,6 +33,9 @@
 - **Global Tilt (dB/oct)**: applies a linear tilt across all curves (e.g. `-1` for `-1 dB/oct`), pivoted at **Tilt Pivot (Hz)** (default `1000 Hz`)
 ### Compensation
 - Use **Compensate All FRs** to quickly compensate every frequency response against a single target or curve, or set individual compensation targets per row in the bottom tray
+### Display
+- **Fixed aspect ratio** (enabled by default at `16:9`, with `2:1`, `16:10`, `4:3`, and `21:9` options) keeps the graph proportions consistent across screen sizes, sidebars, and exports
+- Toggle the graph **legend** and **preference bound center line** visibility
 
 # Per-Curve Controls (Bottom Tray)
 - **Rename**: double-click any curve/target name or click the **✎** icon to rename it inline
