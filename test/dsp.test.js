@@ -11,8 +11,28 @@ import {
     applySmoothing,
     computeNormalizationOffset,
     evaluateCurve,
-    interpolateLogX
+    interpolateLogX,
+    combineCurvesMath,
+    generateTiltCurve,
+    averageCurves,
+    resampleCurve,
+    formatCurveExport
 } from '../js/dsp.js';
+import {
+    fft,
+    ifft,
+    generateLogSineSweep,
+    deconvolveSweep,
+    findIRPeak,
+    gateImpulseResponse,
+    impulseResponseToFR,
+    generatePinkNoiseBuffer,
+    createHannWindow,
+    computeFramePowerSpectrum,
+    noisePowerSpectrumToFR,
+    encodeWav,
+    decodeWav
+} from '../js/ir-dsp.js';
 import { GraphState } from '../js/state.js';
 import {
     compilePEQBank,
@@ -28,7 +48,12 @@ import {
     loadSavedLibrary,
     saveCurveToLibrary,
     removeCurveFromLibrary,
-    isCurveSaved
+    isCurveSaved,
+    loadMicCalibrations,
+    saveMicCalibration,
+    removeMicCalibration,
+    getSelectedMicCalId,
+    setSelectedMicCalId
 } from '../js/storage.js';
 
 test('parseFRData parses CSV/TXT with headers, comments, and unsorted rows', () => {
@@ -366,4 +391,159 @@ test('storage library saves, deduplicates, loads, and removes targets, bounds, a
     removeCurveFromLibrary(frRes.id, mockStorage);
     assert.equal(isCurveSaved('fr', 'HD600', mockStorage), false);
     assert.equal(loadSavedLibrary(mockStorage).length, 2);
+});
+
+test('GraphState renameItem renames curves and targets cleanly', () => {
+    const gs = new GraphState();
+    const { item } = gs.addFrequencyResponse('HD600.csv', [{ freq: 20, db: 0 }, { freq: 20000, db: 0 }]);
+    const tgt = gs.addTarget('Harman.csv', [{ freq: 20, db: 2 }, { freq: 20000, db: -2 }]);
+
+    gs.renameItem(item.id, 'Sennheiser HD 600');
+    gs.renameItem(tgt.id, 'Harman OE 2018');
+    assert.equal(gs.getItem(item.id).name, 'Sennheiser HD 600');
+    assert.equal(gs.getItem(tgt.id).name, 'Harman OE 2018');
+
+    // Empty rename is ignored
+    gs.renameItem(item.id, '   ');
+    assert.equal(gs.getItem(item.id).name, 'Sennheiser HD 600');
+});
+
+test('combineCurvesMath handles SPL power sum, coherent sum, TF multiply/divide, and scaling', () => {
+    const curveA = [{ freq: 20, db: 80 }, { freq: 1000, db: 80 }, { freq: 20000, db: 80 }];
+    const curveB = [{ freq: 20, db: 80 }, { freq: 1000, db: 80 }, { freq: 20000, db: 80 }];
+
+    // Power sum of two equal 80 dB signals = 83.0103 dB
+    const pSum = combineCurvesMath(curveA, curveB, 'power_sum');
+    assert.ok(Math.abs(pSum[1].db - 83.0103) < 0.01);
+
+    // Coherent sum of two equal 80 dB signals = 86.0206 dB
+    const cSum = combineCurvesMath(curveA, curveB, 'coherent_sum');
+    assert.ok(Math.abs(cSum[1].db - 86.0206) < 0.01);
+
+    // Transfer function multiply = dB add
+    const tfMul = combineCurvesMath(curveA, [{ freq: 20, db: -3 }, { freq: 20000, db: -3 }], 'multiply_tf');
+    assert.ok(Math.abs(tfMul[1].db - 77) < 0.01);
+
+    // Transfer function divide = dB subtract
+    const tfDiv = combineCurvesMath(curveA, [{ freq: 20, db: 5 }, { freq: 20000, db: 5 }], 'divide_tf');
+    assert.ok(Math.abs(tfDiv[1].db - 75) < 0.01);
+
+    // Power subtraction: 83.0103 dB - 80 dB = 80 dB
+    const pSub = combineCurvesMath(pSum, curveB, 'power_sub');
+    assert.ok(Math.abs(pSub[1].db - 80) < 0.02);
+
+    // Scale dB by -1 inverts
+    const inv = combineCurvesMath([{ freq: 100, db: 6 }, { freq: 1000, db: -4 }], null, 'scale_db', { scalar: -1 });
+    assert.equal(inv[0].db, -6);
+    assert.equal(inv[1].db, 4);
+});
+
+test('generateTiltCurve combines full, low-only, high-only, and band-limited tilts accurately', () => {
+    const pts = generateTiltCurve([
+        { type: 'low', slope: -2, cornerFreq: 200 },   // +2 dB at 100 Hz, 0 dB at >= 200 Hz
+        { type: 'high', slope: -1, cornerFreq: 4000 }  // 0 dB at <= 4000 Hz, -1 dB at 8000 Hz
+    ], { ppo: 48 });
+
+    assert.ok(Math.abs(interpolateLogX(pts, 100) - 2) < 0.05);
+    assert.ok(Math.abs(interpolateLogX(pts, 200) - 0) < 0.05);
+    assert.ok(Math.abs(interpolateLogX(pts, 1000) - 0) < 0.05);
+    assert.ok(Math.abs(interpolateLogX(pts, 4000) - 0) < 0.05);
+    assert.ok(Math.abs(interpolateLogX(pts, 8000) - (-1)) < 0.05);
+});
+
+test('averageCurves computes RMS, dB, and Vector (with phase) averages accurately', () => {
+    const c1 = [{ freq: 100, db: 80, phase: 0 }, { freq: 1000, db: 80, phase: 0 }];
+    const c2 = [{ freq: 100, db: 70, phase: 0 }, { freq: 1000, db: 70, phase: Math.PI }];
+
+    // dB average: (80 + 70) / 2 = 75 dB
+    const avgDb = averageCurves([c1, c2], 'db');
+    assert.ok(Math.abs(avgDb[0].db - 75) < 0.01);
+
+    // RMS average: 10 * log10((10^8 + 10^7) / 2) = 77.4036 dB
+    const avgRms = averageCurves([c1, c2], 'rms');
+    assert.ok(Math.abs(avgRms[0].db - 77.4036) < 0.02);
+
+    // Vector average at 100 Hz (in-phase): 20 * log10((10^4 + 10^3.5) / 2) = 76.365 dB
+    const avgVec = averageCurves([c1, c2], 'vector');
+    assert.ok(Math.abs(avgVec[0].db - 76.365) < 0.05);
+    // Vector average at 1000 Hz (180 deg out of phase): 20 * log10((10^4 - 10^3.5) / 2) = 70.677 dB
+    assert.ok(Math.abs(avgVec[1].db - 70.677) < 0.05);
+});
+
+test('resampleCurve and formatCurveExport produce requested PPO and formats', () => {
+    const raw = [{ freq: 20, db: 0 }, { freq: 20000, db: -10 }];
+    const resampled = resampleCurve(raw, 12, 20, 20000);
+    // ~9.966 octaves * 12 PPO + 1 ≈ 121 points
+    assert.ok(resampled.length >= 115 && resampled.length <= 125);
+
+    const csv = formatCurveExport(resampled.slice(0, 3), { format: 'csv', decimals: 3 });
+    assert.ok(csv.startsWith('frequency,raw\n'));
+    assert.ok(csv.includes('20.000,0.000'));
+
+    const rew = formatCurveExport(resampled.slice(0, 3), { format: 'rew', decimals: 2, name: 'Test' });
+    assert.ok(rew.startsWith('* Exported from UsyGraph: Test\n'));
+});
+
+test('Log sine sweep deconvolution, IR gating, and IR-to-FR roundtrip yields flat response', () => {
+    const sr = 48000;
+    const { sweep, inverse } = generateLogSineSweep(sr, 0.5, 20, 20000);
+    const ir = deconvolveSweep(sweep, inverse);
+    const peak = findIRPeak(ir);
+    assert.ok(peak.peakValue > 0.5, `Expected strong IR peak, got ${peak.peakValue}`);
+
+    const gated = gateImpulseResponse(ir, sr, -5, 20, 1, peak.peakIndex);
+    const fr = impulseResponseToFR(gated.gated, sr, { ppo: 24, peakOffset: gated.gatedPeakIndex });
+    assert.ok(fr.length > 100);
+
+    // Check flatness across midband 100 Hz – 10 kHz (should be within ±0.8 dB)
+    const refDb = interpolateLogX(fr, 1000);
+    for (const f of [100, 300, 1000, 3000, 10000]) {
+        const diff = Math.abs(interpolateLogX(fr, f) - refDb);
+        assert.ok(diff < 0.8, `Expected flat response at ${f} Hz, diff=${diff.toFixed(2)} dB`);
+    }
+});
+
+test('WAV encode and decode roundtrip preserves 32-bit float and 16-bit PCM samples', () => {
+    const samples = new Float32Array([0, 0.5, -0.5, 0.25, -0.75, 1.0]);
+    const wav32 = encodeWav(samples, 48000, 32);
+    const dec32 = decodeWav(wav32);
+    assert.equal(dec32.sampleRate, 48000);
+    assert.equal(dec32.numChannels, 1);
+    assert.equal(dec32.channels[0].length, samples.length);
+    for (let i = 0; i < samples.length; i++) {
+        assert.ok(Math.abs(dec32.channels[0][i] - samples[i]) < 1e-6);
+    }
+
+    const wav16 = encodeWav(samples, 44100, 16);
+    const dec16 = decodeWav(wav16);
+    assert.equal(dec16.sampleRate, 44100);
+    for (let i = 0; i < samples.length; i++) {
+        assert.ok(Math.abs(dec16.channels[0][i] - samples[i]) < 1e-3);
+    }
+});
+
+test('Microphone calibration storage saves, remembers selection, and removes profiles', () => {
+    const store = new Map();
+    const mockStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k)
+    };
+
+    const res = saveMicCalibration({
+        name: 'UMIK-1 90deg',
+        points: [{ freq: 20, db: -1.2 }, { freq: 1000, db: 0 }, { freq: 20000, db: 2.5 }]
+    }, mockStorage);
+    assert.equal(res.ok, true);
+
+    setSelectedMicCalId(res.id, mockStorage);
+    assert.equal(getSelectedMicCalId(mockStorage), res.id);
+
+    const cals = loadMicCalibrations(mockStorage);
+    assert.equal(cals.length, 1);
+    assert.equal(cals[0].name, 'UMIK-1 90deg');
+
+    removeMicCalibration(res.id, mockStorage);
+    assert.equal(loadMicCalibrations(mockStorage).length, 0);
+    assert.equal(getSelectedMicCalId(mockStorage), '');
 });
